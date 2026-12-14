@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Odie</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1b2430">
+<link rel="icon" href="app-icons/app-icon-192.png">
+<link rel="apple-touch-icon" href="app-icons/app-icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="back" class="ic" hidden aria-label="Back">‹</button>
+  <h1 id="ttl">Odie</h1>
+  <div id="acts"></div>
+  <button id="mbtn" class="ic" aria-label="Menu">☰</button>
+</header>
+<main id="main"></main>
+
+<dialog id="menu">
+  <label class="mi">Import OpenSong files
+    <input id="imp" type="file" multiple hidden></label>
+  <button class="mi" id="sync">Sync with GitHub</button>
+  <a class="mi" href="#/settings">Settings</a>
+  <button class="mi stamp" id="stamp" title="Tap to clear the cache and reload from the server"></button>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script src="version.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
