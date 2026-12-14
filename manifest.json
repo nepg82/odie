@@ -1,7 +1,7 @@
 {
-  "name": "Odie",
-  "short_name": "Odie",
-  "description": "Chord charts and lyrics, OpenSong-compatible.",
+  "name": "ᾠδή",
+  "short_name": "ᾠδή",
+  "description": "Chord charts and lyrics.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
