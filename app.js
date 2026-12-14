@@ -5,15 +5,15 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'version.js', 'manifes
 
 /* ---------- storage ---------- */
 const dbp = new Promise((res, rej) => {
-  const r = indexedDB.open('odie', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('songs', { keyPath: 'id' });
+  const r = indexedDB.open('odie', 2);
+  r.onupgradeneeded = () => { const d = r.result; for (const n of ['songs', 'sets']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id' }); };
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 });
-const tx = async (mode, f) => {
+const tx = async (mode, f, st = 'songs') => {
   const db = await dbp;
   return new Promise((res, rej) => {
-    const t = db.transaction('songs', mode), r = f(t.objectStore('songs'));
+    const t = db.transaction(st, mode), r = f(t.objectStore(st));
     t.oncomplete = () => res(r.result); t.onerror = () => rej(t.error);
   });
 };
@@ -21,6 +21,10 @@ const dbAll = () => tx('readonly', s => s.getAll());
 const dbGet = id => tx('readonly', s => s.get(id));
 const dbPut = o => tx('readwrite', s => s.put(o));
 const dbDel = id => tx('readwrite', s => s.delete(id));
+const setAll = () => tx('readonly', s => s.getAll(), 'sets');
+const setGet = id => tx('readonly', s => s.get(id), 'sets');
+const setPut = o => tx('readwrite', s => s.put(o), 'sets');
+const setDel = id => tx('readwrite', s => s.delete(id), 'sets');
 const cfg = () => JSON.parse(localStorage.getItem('odie.cfg') || '{}');
 const ready = () => { const c = cfg(); return c.owner && c.repo && c.token; };
 
@@ -72,17 +76,41 @@ function tKey(key, n) {
   return { key: (flat ? FL : SH)[i] + m[2], flat };
 }
 const SEC = { V: 'Verse', C: 'Chorus', B: 'Bridge', P: 'Pre-chorus', T: 'Tag' };
+const DEF_COLORS = { V: '#5aa9e6', C: '#e6a23c', B: '#9b7fe0', P: '#4fbf9f', T: '#e06c9f' };
+const colors = () => { try { return JSON.parse(localStorage.getItem('odie.colors')) || DEF_COLORS; } catch (e) { return DEF_COLORS; } };
 function renderSong(s, n) {
-  const { flat } = tKey(s.key, n);
+  const { flat } = tKey(s.key, n), cm = colors();
   const secName = t => { const m = t.match(/^([VCBPT])(\d*)$/i); return m ? `${SEC[m[1].toUpperCase()]} ${m[2]}`.trim() : t; };
-  return (s.lyrics || '').split('\n').map(raw => {
+  let html = '', open = false;
+  for (const raw of (s.lyrics || '').split('\n')) {
     const l = raw.replace(/\r$/, '');
-    if (/^\[.*\]/.test(l)) return `<div class="sec">${esc(secName(l.replace(/[\[\]]/g, '')))}</div>`;
-    if (l[0] === '.') return `<div class="ch">${esc(n ? tLine(l.slice(1), n, flat) : l.slice(1))}</div>`;
-    if (l[0] === ';') return `<div class="cm">${esc(l.slice(1))}</div>`;
-    if (l[0] === ' ') return `<div class="ly">${esc(l.slice(1).replace(/_/g, ' '))}</div>`;
-    return `<div class="ly">${esc(l)}</div>`;
-  }).join('');
+    if (/^\[.*\]/.test(l)) {
+      const tag = l.replace(/[\[\]]/g, '').trim(), k = tag.toUpperCase(), c = cm[k] || cm[k.replace(/\d+$/, '')];
+      html += (open ? '</div>' : '') + `<div class="blk"${c ? ` style="--sc:${esc(c)}"` : ''}><div class="sec">${esc(secName(tag))}</div>`;
+      open = true;
+    }
+    else if (l[0] === '.') html += `<div class="ch">${esc(n ? tLine(l.slice(1), n, flat) : l.slice(1))}</div>`;
+    else if (l[0] === ';') html += `<div class="cm">${esc(l.slice(1))}</div>`;
+    else if (l[0] === ' ') html += `<div class="ly">${esc(l.slice(1).replace(/_/g, ' '))}</div>`;
+    else html += `<div class="ly">${esc(l)}</div>`;
+  }
+  return html + (open ? '</div>' : '');
+}
+
+/* ---------- sets (OpenSong set XML) ---------- */
+const setXml = s => `<?xml version="1.0" encoding="UTF-8"?>
+<set name="${esc(s.name)}">
+  <slide_groups>
+${s.items.map(i => `    <slide_group name="${esc(i.song)}" type="song" presentation="" path="" transpose="${i.t || 0}"/>`).join('\n')}
+  </slide_groups>
+</set>
+`;
+function setParse(xml) {
+  const d = new DOMParser().parseFromString(xml, 'text/xml'), root = d.documentElement;
+  if (d.querySelector('parsererror') || root.nodeName !== 'set') throw new Error('Not an OpenSong set');
+  const items = [...d.querySelectorAll('slide_group')].filter(g => g.getAttribute('type') === 'song')
+    .map(g => ({ song: g.getAttribute('name'), t: +g.getAttribute('transpose') || 0 }));
+  return { name: root.getAttribute('name') || '', items };
 }
 
 /* ---------- GitHub ---------- */
@@ -96,44 +124,59 @@ function gh(method, path, body, raw) {
     body: body && JSON.stringify({ ...body, branch })
   });
 }
-const spath = id => `${cfg().path || 'songs'}/${encodeURIComponent(id)}`;
-async function remoteSha(id) {
-  const r = await gh('GET', spath(id));
+const KIND = {
+  songs: { dir: () => (cfg().base || 'odie') + '/songs', all: dbAll, get: dbGet, put: dbPut, xml: toXml, parse: parseSong, label: o => o.title },
+  sets: { dir: () => (cfg().base || 'odie') + '/sets', all: setAll, get: setGet, put: setPut, xml: setXml, parse: setParse, label: o => o.name }
+};
+const spath = (id, K) => `${K.dir()}/${encodeURIComponent(id)}`;
+async function remoteSha(id, K) {
+  const r = await gh('GET', spath(id, K));
   return r.ok ? (await r.json()).sha : undefined;
 }
-async function pushSong(s) {
-  const send = sha => gh('PUT', spath(s.id), { message: 'Update ' + s.title, content: b64(toXml(s)), sha });
-  let r = await send(s.sha);
-  if (r.status === 409 || r.status === 422) r = await send(await remoteSha(s.id));
+async function push(o, K) {
+  const send = sha => gh('PUT', spath(o.id, K), { message: 'Update ' + K.label(o), content: b64(K.xml(o)), sha });
+  let r = await send(o.sha);
+  if (r.status === 409 || r.status === 422) r = await send(await remoteSha(o.id, K));
   if (!r.ok) throw new Error('GitHub ' + r.status);
-  s.sha = (await r.json()).content.sha; s.dirty = false;
-  await dbPut(s);
+  o.sha = (await r.json()).content.sha; o.dirty = false;
+  await K.put(o);
 }
-async function dropRemote(s) {
-  if (!ready() || !s.sha) return;
-  const r = await gh('DELETE', spath(s.id), { message: 'Delete ' + s.title, sha: s.sha });
+const pushSong = o => push(o, KIND.songs);
+async function dropRemote(o, K = KIND.songs) {
+  if (!ready() || !o.sha) return;
+  const r = await gh('DELETE', spath(o.id, K), { message: 'Delete ' + K.label(o), sha: o.sha });
   if (!r.ok && r.status !== 404) throw new Error('GitHub ' + r.status);
+}
+let pq = Promise.resolve(), pt;
+const queuePush = id => {
+  if (!ready()) return;
+  clearTimeout(pt);
+  pt = setTimeout(() => { pq = pq.then(async () => { const o = await setGet(id); if (o?.dirty) await push(o, KIND.sets); }).catch(() => { }); }, 1500);
+};
+async function syncKind(K, st) {
+  const dirty = (await K.all()).filter(o => o.dirty);
+  for (let i = 0; i < dirty.length; i++) { toast(`Uploading ${i + 1} of ${dirty.length}…`, 60000); await push(dirty[i], K); }
+  st.up += dirty.length;
+  const r = await gh('GET', K.dir());
+  if (r.status === 404) return;
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  const files = (await r.json()).filter(f => f.type === 'file');
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i], local = await K.get(f.name);
+    if (local && (local.dirty || local.sha === f.sha)) continue;
+    toast(`Downloading ${i + 1} of ${files.length}…`, 60000);
+    try {
+      const o = K.parse(await (await gh('GET', spath(f.name, K), null, true)).text());
+      await K.put({ ...o, id: f.name, sha: f.sha, dirty: false, updated: Date.now() }); st.down++;
+    } catch (e) { /* skip files that aren't ours */ }
+  }
 }
 async function sync() {
   if (!ready()) { toast('Add your GitHub details in Settings first'); location.hash = '#/settings'; return; }
   try {
-    const dirty = (await dbAll()).filter(s => s.dirty);
-    for (let i = 0; i < dirty.length; i++) { toast(`Uploading ${i + 1} of ${dirty.length}…`, 60000); await pushSong(dirty[i]); }
-    const r = await gh('GET', cfg().path || 'songs');
-    if (r.status === 404) { toast('Synced (no songs on GitHub yet)'); return route(); }
-    if (!r.ok) throw new Error('GitHub ' + r.status);
-    const files = (await r.json()).filter(f => f.type === 'file');
-    let got = 0;
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i], local = await dbGet(f.name);
-      if (local && (local.dirty || local.sha === f.sha)) continue;
-      toast(`Downloading ${i + 1} of ${files.length}…`, 60000);
-      try {
-        const o = parseSong(await (await gh('GET', spath(f.name), null, true)).text());
-        await dbPut({ ...o, id: f.name, sha: f.sha, dirty: false, updated: Date.now() }); got++;
-      } catch (e) { /* skip non-song files */ }
-    }
-    toast(`Synced: ${dirty.length} uploaded, ${got} downloaded`);
+    const st = { up: 0, down: 0 };
+    await syncKind(KIND.songs, st); await syncKind(KIND.sets, st);
+    toast(`Synced: ${st.up} uploaded, ${st.down} downloaded`);
   } catch (e) { toast('Sync failed: ' + e.message + '. Check Settings and your connection.', 5000); }
   route();
 }
@@ -156,10 +199,11 @@ function fitSize(lines, width) {
 }
 
 /* ---------- views ---------- */
+const tabs = on => `<nav class="tabs"><a href="#/" class="${on === 'songs' ? 'on' : ''}">ᾠδαῖς</a><a href="#/sets" class="${on === 'sets' ? 'on' : ''}">συλλογή</a></nav>`;
 async function viewList() {
-  keepAwake(false); head('Odie');
+  keepAwake(false); head('ᾠδή');
   const songs = (await dbAll()).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
-  $('#main').innerHTML = `<div class="wrap"><input id="q" type="search" placeholder="Search ${songs.length} songs" autocomplete="off"><div id="list"></div>
+  $('#main').innerHTML = `<div class="wrap">${tabs('songs')}<input id="q" type="search" placeholder="Search ${songs.length} songs" autocomplete="off"><div id="list"></div>
     <p class="verse">...addressing one another in psalms and hymns and spiritual songs,<br>singing and making melody to the Lord with your heart...<br>Ephesians 5:19 ESV</p></div>
     <a class="btn pri fab" href="#/new" aria-label="New song">+</a>`;
   const draw = () => {
@@ -173,35 +217,101 @@ async function viewList() {
   $('#q').oninput = draw; draw();
 }
 
-async function viewSong(id) {
+async function viewSong(id, q = new URLSearchParams()) {
   const s = await dbGet(id);
-  if (!s) { location.hash = '#/'; return; }
-  let n = 0, size = +localStorage.getItem('odie.fs') || 18, fit = localStorage.getItem('odie.fit') === '1';
-  head(s.title + (s.author ? ' – ' + s.author : ''), { back: true, acts: `<a class="btn" href="#/edit/${encodeURIComponent(id)}">Edit</a>` });
-  $('#main').innerHTML = `<div class="bar">
-      <button id="dn" aria-label="Transpose down">♭</button><span class="key" id="key"></span><button id="up" aria-label="Transpose up">♯</button>
-      <span class="sp"></span>
-      <button id="sm" aria-label="Smaller text">A−</button><button id="lg" aria-label="Larger text">A+</button><button id="ft">Fit</button></div>
-    <div id="song"></div>`;
+  if (!s) { location.replace('#/'); return; }
+  const set = q.get('set') ? await setGet(q.get('set')) : null, i = +q.get('i');
+  const inSet = !!set && set.items[i]?.song === id;
+  let n = inSet ? set.items[i].t || 0 : 0, size = +localStorage.getItem('odie.fs') || 18, fit = localStorage.getItem('odie.fit') === '1';
+  const go = k => location.replace(`#/song/${encodeURIComponent(set.items[k].song)}?set=${encodeURIComponent(set.id)}&i=${k}`);
+  const nav = inSet ? `<button id="pv" aria-label="Previous song" ${i ? '' : 'disabled'}>‹</button><span>${i + 1}/${set.items.length}</span><button id="nx" aria-label="Next song" ${i < set.items.length - 1 ? '' : 'disabled'}>›</button>` : '';
+  head(s.title + (s.author ? ' – ' + s.author : ''), { back: true, acts: nav + `<a class="btn" href="#/edit/${encodeURIComponent(id)}">Edit</a>` });
+  $('#main').innerHTML = `<div id="fl">
+      <button id="up" aria-label="Transpose up">♯</button><span class="key" id="key"></span><button id="dn" aria-label="Transpose down">♭</button><i></i>
+      <button id="lg" aria-label="Larger text">A+</button><button id="ft">Fit</button><button id="sm" aria-label="Smaller text">A−</button></div>
+    <div id="song"></div>${inSet && i ? '<button class="zone zl" id="zp" aria-label="Previous song"></button>' : ''}${inSet && i < set.items.length - 1 ? '<button class="zone zr" id="zn" aria-label="Next song"></button>' : ''}`;
   const draw = () => {
     $('#key').textContent = (tKey(s.key, n).key || (n ? (n > 0 ? '+' : '') + n : '–'));
     $('#song').innerHTML = renderSong(s, n);
-    if (fit) size = fitSize((s.lyrics || '').split('\n').map(l => l.slice(1)), $('#song').clientWidth - 32);
+    if (fit) size = fitSize((s.lyrics || '').split('\n').map(l => l.slice(1)), $('#song').clientWidth - 112);
     $('#song').style.fontSize = size + 'px';
     $('#ft').style.background = fit ? 'var(--accent)' : ''; $('#ft').style.color = fit ? '#fff' : '';
   };
+  const tr = d => { n = (n + d + 12) % 12; if (inSet) { set.items[i].t = n; set.dirty = true; setPut(set); queuePush(set.id); } draw(); };
   const setSize = d => { fit = false; size = Math.max(10, Math.min(48, size + d)); localStorage.setItem('odie.fs', size); localStorage.setItem('odie.fit', '0'); draw(); };
-  $('#dn').onclick = () => { n = (n + 11) % 12; draw(); };
-  $('#up').onclick = () => { n = (n + 1) % 12; draw(); };
+  $('#dn').onclick = () => tr(-1); $('#up').onclick = () => tr(1);
   $('#sm').onclick = () => setSize(-2); $('#lg').onclick = () => setSize(2);
   $('#ft').onclick = () => { fit = !fit; localStorage.setItem('odie.fit', fit ? '1' : '0'); if (!fit) size = +localStorage.getItem('odie.fs') || 18; draw(); };
+  if (inSet) { $('#pv').onclick = () => go(i - 1); $('#nx').onclick = () => go(i + 1); }
+  if ($('#zp')) $('#zp').onclick = () => go(i - 1);
+  if ($('#zn')) $('#zn').onclick = () => go(i + 1);
   draw(); keepAwake(true);
+}
+
+async function viewSets() {
+  keepAwake(false); head('ᾠδή');
+  const sets = (await setAll()).sort((a, b) => b.name.localeCompare(a.name));
+  $('#main').innerHTML = `<div class="wrap">${tabs('sets')}<div id="list">${sets.map(s => `<a class="li" href="#/set/${encodeURIComponent(s.id)}"><span class="t"><b>${esc(s.name)}</b><small>${s.items.length} song${s.items.length === 1 ? '' : 's'}</small></span>${s.dirty ? '<span class="dot" title="Not yet uploaded"></span>' : ''}</a>`).join('') || '<p class="empty">No sets yet. Tap + to make one.</p>'}</div></div>
+    <button class="btn pri fab" id="newset" aria-label="New set">+</button>`;
+  $('#newset').onclick = async () => {
+    const id = fileId((prompt('Name for the new set (starting with the date keeps them in order), e.g. 2026-12-21 Sunday') || '').trim());
+    if (!id) return;
+    if (await setGet(id)) { toast('A set with that name already exists'); return; }
+    await setPut({ id, name: id, items: [], dirty: true }); queuePush(id);
+    location.hash = '#/set/' + encodeURIComponent(id);
+  };
+}
+
+async function viewSet(id) {
+  keepAwake(false);
+  const s = await setGet(id);
+  if (!s) { location.replace('#/sets'); return; }
+  const songs = Object.fromEntries((await dbAll()).map(x => [x.id, x]));
+  head(s.name, { back: true });
+  const btns = k => `<button data-a="up" data-k="${k}" aria-label="Move up">↑</button><button data-a="dn" data-k="${k}" aria-label="Move down">↓</button><button class="danger" data-a="rm" data-k="${k}" aria-label="Remove">✕</button>`;
+  $('#main').innerHTML = `<div class="wrap">${s.items.map((it, k) => { const g = songs[it.song]; return '<div class="li">' + (g
+    ? `<a class="t" href="#/song/${encodeURIComponent(it.song)}?set=${encodeURIComponent(id)}&i=${k}"><b>${k + 1}. ${esc(g.title)}</b><small>${esc(g.author)}</small></a><span class="k">${esc(tKey(g.key, it.t || 0).key)}</span>`
+    : `<span class="t"><b>${k + 1}. ${esc(it.song)}</b><small>Not in library</small></span>`) + btns(k) + '</div>'; }).join('') || '<p class="empty">Empty set. Add some songs.</p>'}
+    <div class="row"><a class="btn pri grow" href="#/set/${encodeURIComponent(id)}/add">Add songs</a><button class="danger" id="del">Delete set</button></div></div>`;
+  $('#main').onclick = async e => {
+    const b = e.target.closest('button[data-a]'); if (!b) return;
+    const k = +b.dataset.k, it = s.items;
+    if (b.dataset.a === 'rm') it.splice(k, 1);
+    else { const j = b.dataset.a === 'up' ? k - 1 : k + 1; if (j < 0 || j >= it.length) return; [it[k], it[j]] = [it[j], it[k]]; }
+    s.dirty = true; await setPut(s); queuePush(id); viewSet(id);
+  };
+  $('#del').onclick = async () => {
+    if (!confirm(`Delete set "${s.name}"${ready() && s.sha ? ' here and on GitHub' : ''}? The songs stay.`)) return;
+    try { await dropRemote(s, KIND.sets); } catch (e) { toast('Could not delete on GitHub: ' + e.message, 4000); return; }
+    await setDel(id); location.replace('#/sets');
+  };
+}
+
+async function viewSetAdd(id) {
+  keepAwake(false);
+  const s = await setGet(id);
+  if (!s) { location.replace('#/sets'); return; }
+  const songs = (await dbAll()).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+  head('Add to ' + s.name, { back: true });
+  $('#main').innerHTML = '<div class="wrap"><input id="q" type="search" placeholder="Search songs" autocomplete="off"><div id="list"></div></div>';
+  const draw = () => {
+    const q = $('#q').value.toLowerCase().trim();
+    $('#list').innerHTML = songs.filter(g => !q || (g.title + ' ' + g.author).toLowerCase().includes(q))
+      .map(g => `<button class="li" data-id="${esc(g.id)}"><span class="t"><b>${esc(g.title)}</b><small>${esc(g.author)}</small></span><span class="k">${esc(g.key)}</span></button>`).join('')
+      || '<p class="empty">No songs match.</p>';
+  };
+  $('#q').oninput = draw; draw();
+  $('#list').onclick = async e => {
+    const b = e.target.closest('[data-id]'); if (!b) return;
+    const cur = await setGet(id); cur.items.push({ song: b.dataset.id, t: 0 }); cur.dirty = true;
+    await setPut(cur); queuePush(id); toast(`Added. ${cur.items.length} in set`, 1200);
+  };
 }
 
 async function viewEdit(id) {
   keepAwake(false);
   const s = id ? await dbGet(id) : { title: '', author: '', key: '', lyrics: '[V1]\n.C       G\n Type lyrics here\n', extra: {} };
-  if (!s) { location.hash = '#/'; return; }
+  if (!s) { location.replace('#/'); return; }
   head(id ? 'Edit song' : 'New song', { back: true });
   $('#main').innerHTML = `<div class="wrap">
     <label class="f" for="t">Title</label><input id="t" value="${esc(s.title)}">
@@ -223,30 +333,44 @@ async function viewEdit(id) {
     if (renamed) { await dbDel(id); try { await dropRemote(s); } catch (e) { } }
     if (ready()) { try { await pushSong(o); toast('Saved and uploaded'); } catch (e) { toast('Saved here. Upload failed, so use Sync later.', 4000); } }
     else toast('Saved on this device');
-    location.hash = '#/song/' + encodeURIComponent(o.id);
+    if (id && o.id === id && history.length > 1) history.back(); else location.replace('#/song/' + encodeURIComponent(o.id));
   };
   if (id) $('#del').onclick = async () => {
     if (!confirm(`Delete "${s.title}"${ready() && s.sha ? ' here and on GitHub' : ''}?`)) return;
     try { await dropRemote(s); } catch (e) { toast('Could not delete on GitHub: ' + e.message, 4000); return; }
-    await dbDel(id); location.hash = '#/';
+    await dbDel(id); location.replace('#/');
   };
 }
 
+const colorRow = (k, v) => `<div class="crow"><input class="ck" value="${esc(k)}" maxlength="6" autocapitalize="characters" aria-label="Section marker"><input class="cc" type="color" value="${esc(v)}" aria-label="Color"><button data-rm aria-label="Remove">✕</button></div>`;
 function viewSettings() {
   keepAwake(false); head('Settings', { back: true });
   const c = cfg();
-  $('#main').innerHTML = `<div class="wrap">
+  $('#main').innerHTML = `<div class="wrap"><details class="gh" id="cl"><summary>Section colors</summary>
+    <p class="empty" style="text-align:left;padding:0 0 8px">Match a section by its marker, like <b>V</b> for [V1] and [V2], or <b>C2</b> to color just [C2]. An exact match wins over the letter. These are saved on this device only.</p>
+    <div id="crows">${Object.entries(colors()).map(([k, v]) => colorRow(k, v)).join('')}</div>
+    <div class="row"><button id="cadd">Add</button><button id="crst">Reset to defaults</button></div></details>
+    <details class="gh" ${ready() ? '' : 'open'}><summary>GitHub sync</summary>
     <p class="empty" style="text-align:left;padding:0 0 8px">Songs are stored as OpenSong files in a folder of your repository. The token needs read and write access to <b>Contents</b> for that repository only. It stays on this device.</p>
     <label class="f" for="o">Repository owner</label><input id="o" value="${esc(c.owner)}" autocapitalize="off">
     <label class="f" for="r">Repository name</label><input id="r" value="${esc(c.repo)}" autocapitalize="off">
     <label class="f" for="b">Branch</label><input id="b" value="${esc(c.branch || 'main')}" autocapitalize="off">
-    <label class="f" for="p">Songs folder</label><input id="p" value="${esc(c.path || 'songs')}" autocapitalize="off">
+    <label class="f" for="p">Base folder (holds songs/ and sets/)</label><input id="p" value="${esc(c.base || 'odie')}" autocapitalize="off">
     <label class="f" for="x">Fine-grained token</label><input id="x" type="password" value="${esc(c.token)}" autocomplete="off">
-    <div class="row"><button class="pri grow" id="ok">Save settings</button></div></div>`;
+    <div class="row"><button class="pri grow" id="ok">Save settings</button></div></details></div>`;
+  const saveColors = () => {
+    const o = {};
+    document.querySelectorAll('.crow').forEach(r => { const k = r.querySelector('.ck').value.trim().toUpperCase(); if (k) o[k] = r.querySelector('.cc').value; });
+    localStorage.setItem('odie.colors', JSON.stringify(o));
+  };
+  $('#cl').addEventListener('input', saveColors);
+  $('#cl').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { b.closest('.crow').remove(); saveColors(); } });
+  $('#cadd').onclick = () => { $('#crows').insertAdjacentHTML('beforeend', colorRow('', '#888888')); $('#crows').lastElementChild.querySelector('.ck').focus(); };
+  $('#crst').onclick = () => { localStorage.removeItem('odie.colors'); $('#crows').innerHTML = Object.entries(DEF_COLORS).map(([k, v]) => colorRow(k, v)).join(''); };
   $('#ok').onclick = () => {
     localStorage.setItem('odie.cfg', JSON.stringify({
       owner: $('#o').value.trim(), repo: $('#r').value.trim(), branch: $('#b').value.trim() || 'main',
-      path: $('#p').value.trim().replace(/^\/+|\/+$/g, '') || 'songs', token: $('#x').value.trim()
+      base: $('#p').value.trim().replace(/^\/+|\/+$/g, '') || 'odie', token: $('#x').value.trim()
     }));
     toast('Settings saved'); location.hash = '#/';
   };
@@ -254,8 +378,11 @@ function viewSettings() {
 
 /* ---------- router, menu, import ---------- */
 function route() {
-  const [, v, id] = location.hash.split('/'), d = id && decodeURIComponent(id);
-  if (v === 'song') viewSong(d); else if (v === 'edit') viewEdit(d); else if (v === 'new') viewEdit();
+  const [p, qs] = location.hash.slice(2).split('?'), [v, id, sub] = p.split('/'), d = id && decodeURIComponent(id);
+  $('#main').onclick = null;
+  if (v === 'song') viewSong(d, new URLSearchParams(qs || ''));
+  else if (v === 'edit') viewEdit(d); else if (v === 'new') viewEdit();
+  else if (v === 'sets') viewSets(); else if (v === 'set') (sub === 'add' ? viewSetAdd(d) : viewSet(d));
   else if (v === 'settings') viewSettings(); else viewList();
   $('#main').scrollTop = 0;
 }
