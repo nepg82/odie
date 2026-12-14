@@ -159,7 +159,8 @@ function fitSize(lines, width) {
 async function viewList() {
   keepAwake(false); head('Odie');
   const songs = (await dbAll()).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
-  $('#main').innerHTML = `<div class="wrap"><input id="q" type="search" placeholder="Search ${songs.length} songs" autocomplete="off"><div id="list"></div></div>
+  $('#main').innerHTML = `<div class="wrap"><input id="q" type="search" placeholder="Search ${songs.length} songs" autocomplete="off"><div id="list"></div>
+    <p class="verse">...addressing one another in psalms and hymns and spiritual songs, singing and making melody to the Lord with your heart...<br>Ephesians 5:19 ESV</p></div>
     <a class="btn pri fab" href="#/new" aria-label="New song">+</a>`;
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
