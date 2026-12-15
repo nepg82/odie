@@ -64,6 +64,8 @@ textarea{font-family:var(--mono);white-space:pre;overflow:auto;min-height:55vh;l
 #song .sec{margin:1.1em 0 .25em;font-family:system-ui,sans-serif;font-size:.8em;font-weight:700;color:var(--accent);border-bottom:1px solid var(--line);padding-bottom:2px}
 #song .ch{white-space:pre;color:var(--chord);font-weight:700;min-height:1.25em}
 #song .ly{white-space:pre;min-height:1.25em}
+#song .ch + .ly{margin-top:-0.25em}
+#song .ly + .ch{margin-top:-0.25em}
 #song .cm{white-space:pre;color:var(--dim);font-style:italic}
 
 /* menu + toast */
