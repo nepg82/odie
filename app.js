@@ -317,7 +317,7 @@ async function viewSong(id, q = new URLSearchParams()) {
     el.innerHTML = renderCols(groups);
     const cs = getComputedStyle(el), wcap = widthCap(groups, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
     if (cols < 2) { if (fit) size = Math.min(40, wcap); el.style.fontSize = size + 'px'; }
-    else if (!fit) el.style.fontSize = Math.min(size, wcap) + 'px'; /* never wider than the screen */
+    else if (!fit) { size = Math.min(size, wcap); el.style.fontSize = size + 'px'; } /* never wider than the screen; A+/A− act on what you see */
     else {
       /* biggest size where the widest-fitting columns also fit the screen height: no scrolling */
       const avail = $('#main').clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2;
