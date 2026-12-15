@@ -19,7 +19,9 @@
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-header{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+header{display:flex;align-items:center;gap:6px;padding:3px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+header button,header .btn{min-height:32px;height:32px;min-width:36px;padding:0 10px}
+header .ic{min-width:32px;padding:0;font-size:1.25rem}
 h1{flex:1;margin:0;font-size:1.15rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #acts{display:flex;gap:6px}
 main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
@@ -50,11 +52,12 @@ textarea{font-family:var(--mono);white-space:pre;overflow:auto;min-height:55vh;l
 .verse{margin:28px 0 96px;text-align:center;font-size:smaller;color:var(--dim)}
 
 /* viewer */
-#fl{position:fixed;right:calc(8px + env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;z-index:5}
-#fl button{width:56px;min-height:48px;padding:0;background:color-mix(in srgb,var(--panel) 65%,transparent)}
-#fl i{height:22px}
-#fl .key{font-family:var(--mono);color:var(--chord);font-weight:700;font-size:1.15rem;text-shadow:0 0 6px var(--bg)}
-#song{padding:14px 50px 80px 16px;font-family:var(--mono);line-height:1.25;display:flex;gap:24px;align-items:flex-start}
+#tbar{display:flex;align-items:center;justify-content:center;gap:6px;padding:3px 8px;border-top:1px solid var(--line);border-bottom:0;background:var(--panel);z-index:5}
+#tbar[hidden]{display:none}
+#tbar button{width:56px;min-height:32px;height:32px;padding:0;background:var(--bg)}
+#tbar i{width:10px}
+#tbar .key{font-family:var(--mono);color:var(--chord);font-weight:700;font-size:1.1rem;min-width:2.4em;text-align:center}
+#song{padding:4px 16px 80px 16px;font-family:var(--mono);line-height:1.25;display:flex;gap:24px;align-items:flex-start}
 #song.multi{padding-bottom:16px}
 #song .col{flex:0 0 auto}
 #song.multi .col>.blk:first-child>.sec:first-child{margin-top:0}

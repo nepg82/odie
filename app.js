@@ -259,8 +259,10 @@ async function sync() {
 /* ---------- UI helpers ---------- */
 let tt;
 function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), ms); }
-function head(title, { back = false, acts = '' } = {}) {
-  $('#ttl').textContent = title; $('#back').hidden = !back; $('#acts').innerHTML = acts; document.title = title + ' · Odie';
+function head(title, { back = false, acts = '', bar = '' } = {}) {
+  $('#ttl').textContent = title; $('#back').hidden = !back; $('#acts').innerHTML = acts;
+  const tb = $('#tbar'); tb.innerHTML = bar; tb.hidden = !bar;
+  document.title = title + ' · Odie';
 }
 let wake;
 async function keepAwake(on) {
@@ -305,11 +307,10 @@ async function viewSong(id, q = new URLSearchParams()) {
   const cols = clampCols(s.columns);
   const go = k => location.replace(`#/song/${encodeURIComponent(set.items[k].song)}?set=${encodeURIComponent(set.id)}&i=${k}`);
   const nav = inSet ? `<button id="pv" aria-label="Previous song" ${i ? '' : 'disabled'}>‹</button><span>${i + 1}/${set.items.length}</span><button id="nx" aria-label="Next song" ${i < set.items.length - 1 ? '' : 'disabled'}>›</button>` : '';
-  head(s.title + (s.author ? ' – ' + s.author : ''), { back: true, acts: nav + `<a class="btn" href="#/edit/${encodeURIComponent(id)}">Edit</a>` });
-  $('#main').innerHTML = `<div id="fl">
-      <button id="up" aria-label="Transpose up">♯</button><span class="key" id="key"></span><button id="dn" aria-label="Transpose down">♭</button><i></i>
-      <button id="lg" aria-label="Larger text">A+</button><button id="ft">Fit</button><button id="sm" aria-label="Smaller text">A−</button></div>
-    <div id="song"></div>${inSet && i ? '<button class="zone zl" id="zp" aria-label="Previous song"></button>' : ''}${inSet && i < set.items.length - 1 ? '<button class="zone zr" id="zn" aria-label="Next song"></button>' : ''}`;
+  const bar = `<button id="dn" aria-label="Transpose down">♭</button><span class="key" id="key"></span><button id="up" aria-label="Transpose up">♯</button><i></i>`
+    + `<button id="sm" aria-label="Smaller text">A−</button><button id="ft">Fit</button><button id="lg" aria-label="Larger text">A+</button>`;
+  head(s.title + (s.author ? ' – ' + s.author : ''), { back: true, acts: nav + `<a class="btn" href="#/edit/${encodeURIComponent(id)}">Edit</a>`, bar });
+  $('#main').innerHTML = `<div id="song"></div>${inSet && i ? '<button class="zone zl" id="zp" aria-label="Previous song"></button>' : ''}${inSet && i < set.items.length - 1 ? '<button class="zone zr" id="zn" aria-label="Next song"></button>' : ''}`;
   const draw = () => {
     $('#key').textContent = (tKey(s.key, n).key || (n ? (n > 0 ? '+' : '') + n : '–'));
     const el = $('#song'), groups = layoutCols(songUnits(s, n), cols);
