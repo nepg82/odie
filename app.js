@@ -29,15 +29,17 @@ const cfg = () => JSON.parse(localStorage.getItem('odie.cfg') || '{}');
 const ready = () => { const c = cfg(); return c.owner && c.repo && c.token; };
 
 /* ---------- OpenSong XML ---------- */
+const clampCols = v => Math.min(3, Math.max(1, parseInt(v, 10) || 1));
 function parseSong(xml) {
   const d = new DOMParser().parseFromString(xml, 'text/xml');
   const root = d.documentElement;
   if (d.querySelector('parsererror') || root.nodeName !== 'song') throw new Error('Not an OpenSong file');
-  const o = { title: '', author: '', key: '', lyrics: '', extra: {} };
+  const o = { title: '', author: '', key: '', columns: 1, lyrics: '', extra: {} };
   for (const c of root.children) {
     if (c.nodeName in o && c.nodeName !== 'extra') o[c.nodeName] = c.textContent;
     else o.extra[c.nodeName] = new XMLSerializer().serializeToString(c);
   }
+  o.columns = clampCols(o.columns);
   return o;
 }
 const toXml = s => `<?xml version="1.0" encoding="UTF-8"?>
@@ -45,7 +47,7 @@ const toXml = s => `<?xml version="1.0" encoding="UTF-8"?>
   <title>${esc(s.title)}</title>
   <author>${esc(s.author)}</author>
   <key>${esc(s.key)}</key>
-${Object.values(s.extra || {}).map(v => '  ' + v + '\n').join('')}  <lyrics>${esc(s.lyrics)}</lyrics>
+${clampCols(s.columns) > 1 ? `  <columns>${clampCols(s.columns)}</columns>\n` : ''}${Object.values(s.extra || {}).map(v => '  ' + v + '\n').join('')}  <lyrics>${esc(s.lyrics)}</lyrics>
 </song>
 `;
 const fileId = t => t.replace(/[\\\/:*?"<>|]/g, '').trim();
@@ -78,23 +80,96 @@ function tKey(key, n) {
 const SEC = { V: 'Verse', C: 'Chorus', B: 'Bridge', P: 'Pre-chorus', T: 'Tag' };
 const DEF_COLORS = { V: '#5aa9e6', C: '#e6a23c', B: '#9b7fe0', P: '#4fbf9f', T: '#e06c9f' };
 const colors = () => { try { return JSON.parse(localStorage.getItem('odie.colors')) || DEF_COLORS; } catch (e) { return DEF_COLORS; } };
-function renderSong(s, n) {
+const COLBRK = /^;\s*col\s*$/i;
+/* One "unit" per lyric-file line: { t: sec|ch|ly|cm|brk, html, w (relative height), len (chars), b (block no.), c (block color) } */
+function songUnits(s, n) {
   const { flat } = tKey(s.key, n), cm = colors();
   const secName = t => { const m = t.match(/^([VCBPT])(\d*)$/i); return m ? `${SEC[m[1].toUpperCase()]} ${m[2]}`.trim() : t; };
-  let html = '', open = false;
+  const units = []; let blk = -1, color = '';
   for (const raw of (s.lyrics || '').split('\n')) {
     const l = raw.replace(/\r$/, '');
+    if (COLBRK.test(l)) { units.push({ t: 'brk' }); continue; }
     if (/^\[.*\]/.test(l)) {
-      const tag = l.replace(/[\[\]]/g, '').trim(), k = tag.toUpperCase(), c = cm[k] || cm[k.replace(/\d+$/, '')];
-      html += (open ? '</div>' : '') + `<div class="blk"${c ? ` style="--sc:${esc(c)}"` : ''}><div class="sec">${esc(secName(tag))}</div>`;
-      open = true;
+      const tag = l.replace(/[\[\]]/g, '').trim(), k = tag.toUpperCase();
+      blk++; color = cm[k] || cm[k.replace(/\d+$/, '')] || '';
+      units.push({ t: 'sec', html: `<div class="sec">${esc(secName(tag))}</div>`, w: 1.7, len: 0, b: blk, c: color });
+      continue;
     }
-    else if (l[0] === '.') html += `<div class="ch">${esc(n ? tLine(l.slice(1), n, flat) : l.slice(1))}</div>`;
-    else if (l[0] === ';') html += `<div class="cm">${esc(l.slice(1))}</div>`;
-    else if (l[0] === ' ') html += `<div class="ly">${esc(l.slice(1).replace(/_/g, ' '))}</div>`;
-    else html += `<div class="ly">${esc(l)}</div>`;
+    let t = 'ly', txt;
+    if (l[0] === '.') { t = 'ch'; txt = n ? tLine(l.slice(1), n, flat) : l.slice(1); }
+    else if (l[0] === ';') { t = 'cm'; txt = l.slice(1); }
+    else if (l[0] === ' ') txt = l.slice(1).replace(/_/g, ' ');
+    else txt = l;
+    units.push({ t, html: `<div class="${t}">${esc(txt)}</div>`, w: 1, len: txt.length, b: blk, c: color });
   }
-  return html + (open ? '</div>' : '');
+  return units;
+}
+
+/* Split weights w into at most k runs, cutting only at indices in `allowed`; minimise the tallest run, then the lopsidedness. */
+function partition(w, allowed, k) {
+  const n = w.length, P = [0]; for (const x of w) P.push(P[P.length - 1] + x);
+  const pos = [0, ...[...allowed].filter(i => i > 0 && i < n).sort((a, b) => a - b), n];
+  const lt = (a, b) => !b || a.m < b.m - 1e-9 || (Math.abs(a.m - b.m) < 1e-9 && a.q < b.q);
+  const dp = [null, new Map()];
+  for (const p of pos.slice(1)) dp[1].set(p, { m: P[p], q: P[p] ** 2, r: 0 });
+  for (let j = 2; j <= k; j++) {
+    dp[j] = new Map();
+    for (const p of pos.slice(1)) for (const r of pos) {
+      if (r >= p) break;
+      const prev = dp[j - 1].get(r); if (!prev) continue;
+      const len = P[p] - P[r], c = { m: Math.max(prev.m, len), q: prev.q + len * len, r };
+      if (lt(c, dp[j].get(p))) dp[j].set(p, c);
+    }
+  }
+  let bj = 1, best;
+  for (let j = 1; j <= k; j++) { const c = dp[j].get(n); if (c && lt(c, best)) { best = c; bj = j; } }
+  const cuts = []; let p = n;
+  for (let j = bj; j >= 1; j--) { const c = dp[j].get(p); if (j > 1) cuts.unshift(c.r); p = c.r; }
+  return { cuts, m: best.m };
+}
+
+/* No manual breaks: flow into k columns. Prefers cutting before a section header, never strands a chord line or a header. */
+function autoSplit(units, k) {
+  const atoms = []; let hdr = [];
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (u.t === 'sec') { hdr.push(u); continue; }
+    const a = { us: [...hdr, u], sec: hdr.length > 0 }; hdr = [];
+    if (u.t === 'ch' && units[i + 1]?.t === 'ly') a.us.push(units[++i]);
+    atoms.push(a);
+  }
+  if (hdr.length) atoms.push({ us: hdr, sec: true });
+  if (atoms.length < 2) return [units];
+  const w = atoms.map(a => a.us.reduce((t, u) => t + u.w, 0));
+  const free = partition(w, atoms.map((_, i) => i), k);
+  const bySec = partition(w, atoms.flatMap((a, i) => a.sec ? [i] : []), k);
+  const use = bySec.m <= free.m * 1.25 ? bySec : free;
+  const out = []; let from = 0;
+  for (const c of [...use.cuts, atoms.length]) { out.push(atoms.slice(from, c).flatMap(a => a.us)); from = c; }
+  return out;
+}
+
+/* Returns an array of columns, each an array of units. */
+function layoutCols(units, cols) {
+  if (cols < 2) return [units.filter(u => u.t !== 'brk')];
+  let groups;
+  if (units.some(u => u.t === 'brk')) {
+    groups = [[]];
+    for (const u of units) { if (u.t !== 'brk') groups[groups.length - 1].push(u); else if (groups.length < cols) groups.push([]); }
+  } else groups = autoSplit(units, cols);
+  const blank = u => u.t === 'ly' && !u.len;
+  return groups.map(g => { let a = 0, z = g.length; while (a < z && blank(g[a])) a++; while (z > a && blank(g[z - 1])) z--; return g.slice(a, z); });
+}
+
+function renderCols(groups) {
+  return groups.map(g => {
+    let h = '', cur = null;
+    for (const u of g) {
+      if (u.b !== cur) { if (cur !== null && cur >= 0) h += '</div>'; if (u.b >= 0) h += `<div class="blk"${u.c ? ` style="--sc:${esc(u.c)}"` : ''}>`; cur = u.b; }
+      h += u.html;
+    }
+    return `<div class="col">${h}${cur !== null && cur >= 0 ? '</div>' : ''}</div>`;
+  }).join('');
 }
 
 /* ---------- sets (OpenSong set XML) ---------- */
@@ -192,11 +267,15 @@ async function keepAwake(on) {
   try { if (on) wake = await navigator.wakeLock?.request('screen'); else { await wake?.release(); wake = null; } } catch (e) { }
 }
 const mono = document.createElement('canvas').getContext('2d');
-function fitSize(lines, width) {
-  mono.font = '100px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono');
-  const cw = mono.measureText('0').width / 100, longest = Math.max(10, ...lines.map(l => l.length));
-  return Math.max(10, Math.min(40, Math.floor(width / (longest * cw))));
+function charW() { mono.font = '100px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono'); return mono.measureText('0').width / 100; }
+/* Largest font size at which every column's longest line fits across the width (columns are as wide as their own longest line). */
+function widthCap(groups, width) {
+  const longest = groups.map(g => Math.max(8, ...g.map(u => u.len))), nc = groups.length;
+  const room = width - nc * 14 - (nc - 1) * 24 - 4;
+  return Math.max(10, Math.floor(room / (longest.reduce((a, b) => a + b, 0) * charW())));
 }
+let redraw = null, rt;
+window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => redraw?.(), 150); });
 
 /* ---------- views ---------- */
 const tabs = on => `<nav class="tabs"><a href="#/" class="${on === 'songs' ? 'on' : ''}">ᾠδαῖς</a><a href="#/sets" class="${on === 'sets' ? 'on' : ''}">συλλογή</a></nav>`;
@@ -223,6 +302,7 @@ async function viewSong(id, q = new URLSearchParams()) {
   const set = q.get('set') ? await setGet(q.get('set')) : null, i = +q.get('i');
   const inSet = !!set && set.items[i]?.song === id;
   let n = inSet ? set.items[i].t || 0 : 0, size = +localStorage.getItem('odie.fs') || 18, fit = localStorage.getItem('odie.fit') === '1';
+  const cols = clampCols(s.columns);
   const go = k => location.replace(`#/song/${encodeURIComponent(set.items[k].song)}?set=${encodeURIComponent(set.id)}&i=${k}`);
   const nav = inSet ? `<button id="pv" aria-label="Previous song" ${i ? '' : 'disabled'}>‹</button><span>${i + 1}/${set.items.length}</span><button id="nx" aria-label="Next song" ${i < set.items.length - 1 ? '' : 'disabled'}>›</button>` : '';
   head(s.title + (s.author ? ' – ' + s.author : ''), { back: true, acts: nav + `<a class="btn" href="#/edit/${encodeURIComponent(id)}">Edit</a>` });
@@ -232,9 +312,20 @@ async function viewSong(id, q = new URLSearchParams()) {
     <div id="song"></div>${inSet && i ? '<button class="zone zl" id="zp" aria-label="Previous song"></button>' : ''}${inSet && i < set.items.length - 1 ? '<button class="zone zr" id="zn" aria-label="Next song"></button>' : ''}`;
   const draw = () => {
     $('#key').textContent = (tKey(s.key, n).key || (n ? (n > 0 ? '+' : '') + n : '–'));
-    $('#song').innerHTML = renderSong(s, n);
-    if (fit) size = fitSize((s.lyrics || '').split('\n').map(l => l.slice(1)), $('#song').clientWidth - 112);
-    $('#song').style.fontSize = size + 'px';
+    const el = $('#song'), groups = layoutCols(songUnits(s, n), cols);
+    el.classList.toggle('multi', cols > 1);
+    el.innerHTML = renderCols(groups);
+    const cs = getComputedStyle(el), wcap = widthCap(groups, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    if (cols < 2) { if (fit) size = Math.min(40, wcap); el.style.fontSize = size + 'px'; }
+    else if (!fit) el.style.fontSize = Math.min(size, wcap) + 'px'; /* never wider than the screen */
+    else {
+      /* biggest size where the widest-fitting columns also fit the screen height: no scrolling */
+      const avail = $('#main').clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2;
+      const tall = () => Math.max(...[...el.children].map(c => c.offsetHeight));
+      let lo = 10, hi = Math.max(10, Math.min(40, wcap));
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.style.fontSize = mid + 'px'; if (tall() <= avail) lo = mid; else hi = mid - 1; }
+      size = lo; el.style.fontSize = lo + 'px';
+    }
     $('#ft').style.background = fit ? 'var(--accent)' : ''; $('#ft').style.color = fit ? '#fff' : '';
   };
   const tr = d => { n = (n + d + 12) % 12; if (inSet) { set.items[i].t = n; set.dirty = true; setPut(set); queuePush(set.id); } draw(); };
@@ -243,9 +334,10 @@ async function viewSong(id, q = new URLSearchParams()) {
   $('#sm').onclick = () => setSize(-2); $('#lg').onclick = () => setSize(2);
   $('#ft').onclick = () => { fit = !fit; localStorage.setItem('odie.fit', fit ? '1' : '0'); if (!fit) size = +localStorage.getItem('odie.fs') || 18; draw(); };
   if (inSet) { $('#pv').onclick = () => go(i - 1); $('#nx').onclick = () => go(i + 1); }
-  if ($('#zp')) $('#zp').onclick = () => go(i - 1);
-  if ($('#zn')) $('#zn').onclick = () => go(i + 1);
-  draw(); keepAwake(true);
+  const flash = (e, k) => { e.currentTarget.classList.add('hit'); setTimeout(() => go(k), 130); };
+  if ($('#zp')) $('#zp').onclick = e => flash(e, i - 1);
+  if ($('#zn')) $('#zn').onclick = e => flash(e, i + 1);
+  draw(); redraw = draw; keepAwake(true);
 }
 
 async function viewSets() {
@@ -310,20 +402,33 @@ async function viewSetAdd(id) {
 
 async function viewEdit(id) {
   keepAwake(false);
-  const s = id ? await dbGet(id) : { title: '', author: '', key: '', lyrics: '[V1]\n.C       G\n Type lyrics here\n', extra: {} };
+  const s = id ? await dbGet(id) : { title: '', author: '', key: '', columns: 1, lyrics: '[V1]\n.C       G\n Type lyrics here\n', extra: {} };
   if (!s) { location.replace('#/'); return; }
   head(id ? 'Edit song' : 'New song', { back: true });
+  let cols = clampCols(s.columns);
   $('#main').innerHTML = `<div class="wrap">
-    <label class="f" for="t">Title</label><input id="t" value="${esc(s.title)}">
-    <label class="f" for="a">Artist / composer</label><input id="a" value="${esc(s.author)}">
-    <label class="f" for="k">Key</label><input id="k" value="${esc(s.key)}" style="max-width:8em">
+    <div class="pair"><div style="flex:3"><label class="f" for="t">Title</label><input id="t" value="${esc(s.title)}"></div>
+      <div style="flex:2"><label class="f" for="a">Artist</label><input id="a" value="${esc(s.author)}"></div></div>
+    <div class="pair"><div style="flex:1"><label class="f" for="k">Key</label><input id="k" value="${esc(s.key)}" style="max-width:8em"></div>
+      <div><label class="f" for="cval">Columns</label><div class="step"><button type="button" id="cinc" aria-label="More columns">+</button><output id="cval"></output><button type="button" id="cdec" aria-label="Fewer columns">−</button></div></div></div>
     <label class="f" for="l">Lyrics. Chord lines start with a period, lyric lines with a space, sections like [V1] or [C].</label>
     <textarea id="l" spellcheck="false" autocapitalize="off" wrap="off">${esc(s.lyrics)}</textarea>
+    <div class="row"><button type="button" id="brk">Insert column break</button></div>
     <div class="row"><button class="pri grow" id="save">Save</button>${id ? '<button class="danger" id="del">Delete</button>' : ''}</div></div>`;
+  const showCols = () => { $('#cval').textContent = cols; $('#cinc').disabled = cols >= 3; $('#cdec').disabled = cols <= 1; };
+  $('#cinc').onclick = () => { cols = clampCols(cols + 1); showCols(); };
+  $('#cdec').onclick = () => { cols = clampCols(cols - 1); showCols(); };
+  showCols();
+  $('#brk').onclick = () => {
+    const ta = $('#l'), p = ta.selectionStart, at = p ? ta.value.lastIndexOf('\n', p - 1) + 1 : 0;
+    ta.focus(); ta.setSelectionRange(at, at);
+    if (!document.execCommand('insertText', false, ';col\n')) ta.setRangeText(';col\n', at, at, 'end');
+    if (cols < 2) toast('Break added. It takes effect once Columns is 2 or more', 3500);
+  };
   $('#save').onclick = async () => {
     const title = $('#t').value.trim();
     if (!fileId(title)) { toast('Give the song a title'); return; }
-    const o = { ...s, title, author: $('#a').value.trim(), key: $('#k').value.trim(), lyrics: $('#l').value, dirty: true, updated: Date.now() };
+    const o = { ...s, title, author: $('#a').value.trim(), key: $('#k').value.trim(), columns: cols, lyrics: $('#l').value, dirty: true, updated: Date.now() };
     const renamed = id && fileId(s.title) !== fileId(title);
     if (!id || renamed) {
       o.id = fileId(title); o.sha = undefined;
@@ -379,7 +484,7 @@ function viewSettings() {
 /* ---------- router, menu, import ---------- */
 function route() {
   const [p, qs] = location.hash.slice(2).split('?'), [v, id, sub] = p.split('/'), d = id && decodeURIComponent(id);
-  $('#main').onclick = null;
+  $('#main').onclick = null; redraw = null;
   if (v === 'song') viewSong(d, new URLSearchParams(qs || ''));
   else if (v === 'edit') viewEdit(d); else if (v === 'new') viewEdit();
   else if (v === 'sets') viewSets(); else if (v === 'set') (sub === 'add' ? viewSetAdd(d) : viewSet(d));

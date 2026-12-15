@@ -47,7 +47,10 @@ textarea{font-family:var(--mono);white-space:pre;overflow:auto;min-height:55vh;l
 #fl button{width:56px;min-height:48px;padding:0;background:color-mix(in srgb,var(--panel) 65%,transparent)}
 #fl i{height:22px}
 #fl .key{font-family:var(--mono);color:var(--chord);font-weight:700;font-size:1.15rem;text-shadow:0 0 6px var(--bg)}
-#song{padding:14px 84px 80px 16px;font-family:var(--mono);line-height:1.25}
+#song{padding:14px 84px 80px 16px;font-family:var(--mono);line-height:1.25;display:flex;gap:24px;align-items:flex-start}
+#song.multi{padding-bottom:16px}
+#song .col{flex:0 0 auto}
+#song.multi .col>.blk:first-child>.sec:first-child{margin-top:0}
 #song .sec{margin:1.1em 0 .25em;font-family:system-ui,sans-serif;font-size:.8em;font-weight:700;color:var(--accent);border-bottom:1px solid var(--line);padding-bottom:2px}
 #song .ch{white-space:pre;color:var(--chord);font-weight:700;min-height:1.25em}
 #song .ly{white-space:pre;min-height:1.25em}
@@ -74,7 +77,7 @@ button.li{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:
 button:disabled{opacity:.35;cursor:default}
 header #acts span{color:var(--dim);font-size:.9rem;min-width:2.6em;text-align:center}
 details.gh summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
-.zone{position:fixed;bottom:0;width:28vw;max-width:260px;height:22vh;padding:0;border:0;border-radius:0;background:none;z-index:4;-webkit-tap-highlight-color:transparent}
+.zone{position:fixed;bottom:0;width:40vw;max-width:360px;height:34vh;transition:background .08s;padding:0;border:0;border-radius:0;background:none;z-index:4;-webkit-tap-highlight-color:transparent}
 .zl{left:0}
 .zr{right:0}
 #song .blk{border-left:4px solid var(--sc,transparent);padding-left:10px}
@@ -82,3 +85,10 @@ details.gh summary{min-height:44px;display:flex;align-items:center;cursor:pointe
 .crow{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .crow .ck{width:6em;text-transform:uppercase}
 .crow .cc{width:64px;padding:2px}
+.zone:active,.zone.hit{background:color-mix(in srgb,var(--accent) 28%,transparent)}
+@media (prefers-reduced-motion:reduce){.zone{transition:none}}
+.pair{display:flex;gap:10px;align-items:flex-end}
+.pair>div{min-width:0}
+.step{display:flex;align-items:center;gap:4px}
+.step button{padding:0}
+.step output{min-width:1.8em;text-align:center;font-weight:600;font-family:var(--mono)}
