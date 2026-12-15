@@ -1,6 +1,6 @@
 importScripts('version.js');
 const C = 'odie-' + self.BUILD;
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'version.js', 'manifest.json',
+const SHELL = ['fonts/UbuntuMono.ttf', './', 'index.html', 'style.css', 'app.js', 'version.js', 'manifest.json',
   'app-icons/app-icon-192.png', 'app-icons/app-icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(

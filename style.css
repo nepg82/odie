@@ -1,7 +1,14 @@
+@font-face{
+  font-family:"UbuntuMono";
+  src:url("fonts/UbuntuMono.ttf") format("ttf");
+  font-weight:100 900;
+  font-style:normal;
+  font-display:swap;
+}
 :root{
   --bg:#1b2430;--panel:#243142;--line:#354558;--fg:#e9edf2;--dim:#9aa8b8;
   --chord:#ff8a73;--accent:#6cb7ff;--danger:#ff6b6b;
-  --mono:ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+  --mono:"UbuntoMono",ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
   color-scheme:dark;
 }
 @media (prefers-color-scheme:light){:root{
