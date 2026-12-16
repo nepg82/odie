@@ -11,10 +11,6 @@
   --mono:"UbuntuMono",ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
   color-scheme:dark;letter-spacing: -.03em;
 }
-.mono {
-  font-family: var(--mono);
-  letter-spacing: 5px;
-}
 @media (prefers-color-scheme:light){:root{
   --bg:#f5f6f8;--panel:#fff;--line:#d5dae1;--fg:#1c2430;--dim:#5d6b7c;
   --chord:#c2351f;--accent:#1560b8;--danger:#b3261e;color-scheme:light;
@@ -64,6 +60,7 @@ textarea{font-family:var(--mono);white-space:pre;overflow:auto;min-height:55vh;l
 #song{padding:4px 16px 80px 16px;font-family:var(--mono);line-height:1.25;display:flex;gap:24px;align-items:flex-start}
 #song.multi{padding-bottom:16px}
 #song .col{flex:0 0 auto}
+#song.multi .col{flex:1 0 auto} /* spread leftover width across the columns instead of leaving it on the right */
 #song.multi .col>.blk:first-child>.sec:first-child{margin-top:0}
 #song .sec{margin:1.1em 0 .25em;font-family:system-ui,sans-serif;font-size:.8em;font-weight:700;color:var(--accent);border-bottom:1px solid var(--line);padding-bottom:2px}
 #song .ch{white-space:pre;color:var(--chord);font-weight:700;min-height:1.25em}

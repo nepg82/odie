@@ -268,16 +268,16 @@ let wake;
 async function keepAwake(on) {
   try { if (on) wake = await navigator.wakeLock?.request('screen'); else { await wake?.release(); wake = null; } } catch (e) { }
 }
-const mono = document.createElement('canvas').getContext('2d');
-function charW() { mono.font = '100px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono'); return mono.measureText('0').width / 100; }
-/* Largest font size at which every column's longest line fits across the width (columns are as wide as their own longest line). */
-function widthCap(groups, width) {
-  const longest = groups.map(g => Math.max(8, ...g.map(u => u.len))), nc = groups.length;
-  const room = width - nc * 14 - (nc - 1) * 24 - 4;
-  return Math.max(10, Math.floor(room / (longest.reduce((a, b) => a + b, 0) * charW())));
+/* Measure the real rendered width instead of predicting it. The old canvas estimate ignored the letter-spacing
+   and measured the fallback font before Ubuntu Mono had loaded, so it over-estimated line width and left dead space on the right. */
+const MAXFS = 72;
+function widthFit(el, lo, hi) {
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.style.fontSize = mid + 'px'; if (el.scrollWidth <= el.clientWidth + 1) lo = mid; else hi = mid - 1; }
+  el.style.fontSize = lo + 'px'; return lo;
 }
 let redraw = null, rt;
 window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => redraw?.(), 150); });
+document.fonts?.addEventListener('loadingdone', () => redraw?.());
 
 /* ---------- views ---------- */
 const tabs = on => `<nav class="tabs"><a href="#/" class="${on === 'songs' ? 'on' : ''}">ᾠδαῖς</a><a href="#/sets" class="${on === 'sets' ? 'on' : ''}">συλλογή</a></nav>`;
@@ -316,21 +316,21 @@ async function viewSong(id, q = new URLSearchParams()) {
     const el = $('#song'), groups = layoutCols(songUnits(s, n), cols);
     el.classList.toggle('multi', cols > 1);
     el.innerHTML = renderCols(groups);
-    const cs = getComputedStyle(el), wcap = widthCap(groups, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-    if (cols < 2) { if (fit) size = Math.min(40, wcap); el.style.fontSize = size + 'px'; }
-    else if (!fit) { size = Math.min(size, wcap); el.style.fontSize = size + 'px'; } /* never wider than the screen; A+/A− act on what you see */
+    const cs = getComputedStyle(el);
+    if (cols < 2) { if (fit) size = widthFit(el, 10, MAXFS); else el.style.fontSize = size + 'px'; }
+    else if (!fit) { el.style.fontSize = size + 'px'; if (el.scrollWidth > el.clientWidth + 1) size = widthFit(el, 10, size); } /* never wider than the screen; A+/A− act on what you see */
     else {
-      /* biggest size where the widest-fitting columns also fit the screen height: no scrolling */
+      /* biggest size where the columns also fit the screen height: no scrolling */
       const avail = $('#main').clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 2;
       const tall = () => Math.max(...[...el.children].map(c => c.offsetHeight));
-      let lo = 10, hi = Math.max(10, Math.min(40, wcap));
+      let lo = 10, hi = widthFit(el, 10, MAXFS);
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.style.fontSize = mid + 'px'; if (tall() <= avail) lo = mid; else hi = mid - 1; }
       size = lo; el.style.fontSize = lo + 'px';
     }
     $('#ft').style.background = fit ? 'var(--accent)' : ''; $('#ft').style.color = fit ? '#fff' : '';
   };
   const tr = d => { n = (n + d + 12) % 12; if (inSet) { set.items[i].t = n; set.dirty = true; setPut(set); queuePush(set.id); } draw(); };
-  const setSize = d => { fit = false; size = Math.max(10, Math.min(48, size + d)); localStorage.setItem('odie.fs', size); localStorage.setItem('odie.fit', '0'); draw(); };
+  const setSize = d => { fit = false; size = Math.max(10, Math.min(MAXFS, size + d)); localStorage.setItem('odie.fs', size); localStorage.setItem('odie.fit', '0'); draw(); };
   $('#dn').onclick = () => tr(-1); $('#up').onclick = () => tr(1);
   $('#sm').onclick = () => setSize(-2); $('#lg').onclick = () => setSize(2);
   $('#ft').onclick = () => { fit = !fit; localStorage.setItem('odie.fit', fit ? '1' : '0'); if (!fit) size = +localStorage.getItem('odie.fs') || 18; draw(); };
