@@ -9,11 +9,11 @@
   --bg:#1b2430;--panel:#243142;--line:#354558;--fg:#e9edf2;--dim:#9aa8b8;
   --chord:#ff8a73;--accent:#6cb7ff;--danger:#ff6b6b;
   --mono:"UbuntuMono",ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
-  color-scheme:dark;
+  color-scheme:dark;letter-spacing: -.03em;
 }
 .mono {
   font-family: var(--mono);
-  letter-spacing: -2px;
+  letter-spacing: 5px;
 }
 @media (prefers-color-scheme:light){:root{
   --bg:#f5f6f8;--panel:#fff;--line:#d5dae1;--fg:#1c2430;--dim:#5d6b7c;
