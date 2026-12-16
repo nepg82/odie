@@ -11,6 +11,10 @@
   --mono:"UbuntuMono",ui-monospace,"Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
   color-scheme:dark;
 }
+.mono {
+  font-family: var(--mono);
+  letter-spacing: -2px;
+}
 @media (prefers-color-scheme:light){:root{
   --bg:#f5f6f8;--panel:#fff;--line:#d5dae1;--fg:#1c2430;--dim:#5d6b7c;
   --chord:#c2351f;--accent:#1560b8;--danger:#b3261e;color-scheme:light;
