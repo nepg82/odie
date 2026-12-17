@@ -31,7 +31,7 @@ const ready = () => { const c = cfg(); return c.owner && c.repo && c.token; };
 /* ---------- OpenSong XML ---------- */
 const clampCols = v => Math.min(3, Math.max(1, parseInt(v, 10) || 1));
 function parseSong(xml) {
-  const d = new DOMParser().parseFromString(xml, 'text/xml');
+  const d = new DOMParser().parseFromString(xml.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, ''), 'text/xml');
   const root = d.documentElement;
   const pe = d.querySelector('parsererror');
   if (pe) throw new Error('XML error: ' + pe.textContent.replace(/\s+/g, ' ').trim().slice(0, 100));
