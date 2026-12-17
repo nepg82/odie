@@ -33,7 +33,9 @@ const clampCols = v => Math.min(3, Math.max(1, parseInt(v, 10) || 1));
 function parseSong(xml) {
   const d = new DOMParser().parseFromString(xml, 'text/xml');
   const root = d.documentElement;
-  if (d.querySelector('parsererror') || root.nodeName !== 'song') throw new Error('Not an OpenSong file');
+  const pe = d.querySelector('parsererror');
+  if (pe) throw new Error('XML error: ' + pe.textContent.replace(/\s+/g, ' ').trim().slice(0, 100));
+  if (root.nodeName !== 'song') throw new Error('root element is <' + root.nodeName + '>, expected <song>');
   const o = { title: '', author: '', key: '', columns: 1, lyrics: '', extra: {} };
   for (const c of root.children) {
     if (c.nodeName in o && c.nodeName !== 'extra') o[c.nodeName] = c.textContent;
@@ -182,7 +184,9 @@ ${s.items.map(i => `    <slide_group name="${esc(i.song)}" type="song" presentat
 `;
 function setParse(xml) {
   const d = new DOMParser().parseFromString(xml, 'text/xml'), root = d.documentElement;
-  if (d.querySelector('parsererror') || root.nodeName !== 'set') throw new Error('Not an OpenSong set');
+  const pe = d.querySelector('parsererror');
+  if (pe) throw new Error('XML error: ' + pe.textContent.replace(/\s+/g, ' ').trim().slice(0, 100));
+  if (root.nodeName !== 'set') throw new Error('root element is <' + root.nodeName + '>, expected <set>');
   const items = [...d.querySelectorAll('slide_group')].filter(g => g.getAttribute('type') === 'song')
     .map(g => ({ song: g.getAttribute('name'), t: +g.getAttribute('transpose') || 0 }));
   return { name: root.getAttribute('name') || '', items };
@@ -194,14 +198,14 @@ function gh(method, path, body, raw) {
   const c = cfg(), branch = c.branch || 'main';
   const url = `https://api.github.com/repos/${c.owner}/${c.repo}/contents/${path}` + (method === 'GET' ? `?ref=${encodeURIComponent(branch)}` : '');
   return fetch(url, {
-    method,
+    method, cache: 'no-store',
     headers: { Authorization: 'Bearer ' + c.token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' },
     body: body && JSON.stringify({ ...body, branch })
   });
 }
 const KIND = {
-  songs: { dir: () => (cfg().base || 'odie') + '/songs', all: dbAll, get: dbGet, put: dbPut, xml: toXml, parse: parseSong, label: o => o.title },
-  sets: { dir: () => (cfg().base || 'odie') + '/sets', all: setAll, get: setGet, put: setPut, xml: setXml, parse: setParse, label: o => o.name }
+  songs: { dir: () => (cfg().base || 'odie') + '/songs', all: dbAll, get: dbGet, put: dbPut, del: dbDel, xml: toXml, parse: parseSong, label: o => o.title },
+  sets: { dir: () => (cfg().base || 'odie') + '/sets', all: setAll, get: setGet, put: setPut, del: setDel, xml: setXml, parse: setParse, label: o => o.name }
 };
 const spath = (id, K) => `${K.dir()}/${encodeURIComponent(id)}`;
 async function remoteSha(id, K) {
@@ -228,6 +232,7 @@ const queuePush = id => {
   clearTimeout(pt);
   pt = setTimeout(() => { pq = pq.then(async () => { const o = await setGet(id); if (o?.dirty) await push(o, KIND.sets); }).catch(() => { }); }, 1500);
 };
+const ours = f => f.type === 'file' && !f.name.startsWith('.');
 async function syncKind(K, st) {
   const dirty = (await K.all()).filter(o => o.dirty);
   for (let i = 0; i < dirty.length; i++) { toast(`Uploading ${i + 1} of ${dirty.length}…`, 60000); await push(dirty[i], K); }
@@ -235,24 +240,68 @@ async function syncKind(K, st) {
   const r = await gh('GET', K.dir());
   if (r.status === 404) return;
   if (!r.ok) throw new Error('GitHub ' + r.status);
-  const files = (await r.json()).filter(f => f.type === 'file');
+  const listing = await r.json(), files = listing.filter(ours);
+  // Remove local copies of files that were deleted or renamed on GitHub (never touches unsynced items)
+  if (listing.length < 1000) {
+    const names = new Set(files.map(f => f.name));
+    for (const o of await K.all()) if (o.sha && !o.dirty && !names.has(o.id)) { await K.del(o.id); st.removed++; }
+  }
   for (let i = 0; i < files.length; i++) {
     const f = files[i], local = await K.get(f.name);
     if (local && (local.dirty || local.sha === f.sha)) continue;
     toast(`Downloading ${i + 1} of ${files.length}…`, 60000);
     try {
-      const o = K.parse(await (await gh('GET', spath(f.name, K), null, true)).text());
+      const rr = await gh('GET', spath(f.name, K), null, true);
+      if (!rr.ok) throw new Error('GitHub ' + rr.status);
+      const o = K.parse(await rr.text());
       await K.put({ ...o, id: f.name, sha: f.sha, dirty: false, updated: Date.now() }); st.down++;
-    } catch (e) { /* skip files that aren't ours */ }
+    } catch (e) { st.skipped.push(`${f.name}: ${e.message}`); }
   }
 }
 async function sync() {
   if (!ready()) { toast('Add your GitHub details in Settings first'); location.hash = '#/settings'; return; }
   try {
-    const st = { up: 0, down: 0 };
+    const st = { up: 0, down: 0, removed: 0, skipped: [] };
     await syncKind(KIND.songs, st); await syncKind(KIND.sets, st);
-    toast(`Synced: ${st.up} uploaded, ${st.down} downloaded`);
+    toast(`Synced: ${st.up} uploaded, ${st.down} downloaded` + (st.removed ? `, ${st.removed} removed` : '') + (st.skipped.length ? `, ${st.skipped.length} skipped` : ''), st.skipped.length ? 6000 : 2500);
+    if (st.skipped.length) alert('These files on GitHub could not be loaded:\n\n' + st.skipped.join('\n'));
   } catch (e) { toast('Sync failed: ' + e.message + '. Check Settings and your connection.', 5000); }
+  route();
+}
+async function resetFromGitHub() {
+  if (!ready()) { toast('Add your GitHub details in Settings first'); return; }
+  const unsynced = (await dbAll()).filter(o => o.dirty).length + (await setAll()).filter(o => o.dirty).length;
+  if (!confirm('Delete all songs and sets on this device and re-download them from GitHub?' +
+    (unsynced ? `\n\n${unsynced} item${unsynced === 1 ? ' has' : 's have'} changes that were never uploaded and will be LOST. Cancel and run Sync first to keep them.` : '') +
+    '\n\nNothing is deleted unless the download completes.')) return;
+  try {
+    const got = {}, skipped = [];
+    for (const [n, K] of Object.entries(KIND)) {
+      got[n] = [];
+      toast(`Reading ${n} from GitHub…`, 60000);
+      const r = await gh('GET', K.dir());
+      if (r.status === 404 && n === 'sets') continue;
+      if (r.status === 404) throw new Error('songs folder not found. Check Settings');
+      if (!r.ok) throw new Error('GitHub ' + r.status);
+      const files = (await r.json()).filter(ours);
+      for (let i = 0; i < files.length; i++) {
+        toast(`Downloading ${n} ${i + 1} of ${files.length}…`, 60000);
+        const rr = await gh('GET', spath(files[i].name, K), null, true);
+        if (!rr.ok) throw new Error(`${files[i].name}: GitHub ${rr.status}`);
+        try { got[n].push({ ...K.parse(await rr.text()), id: files[i].name, sha: files[i].sha, dirty: false, updated: Date.now() }); }
+        catch (e) { skipped.push(`${files[i].name}: ${e.message}`); }
+      }
+    }
+    // Everything downloaded: write it, then drop whatever else is on the device
+    for (const [n, K] of Object.entries(KIND)) {
+      for (const o of got[n]) await K.put(o);
+      const keep = new Set(got[n].map(o => o.id));
+      for (const o of await K.all()) if (!keep.has(o.id)) await K.del(o.id);
+    }
+    toast(`Reset done: ${got.songs.length} songs, ${got.sets.length} sets`, 4000);
+    if (skipped.length) alert('These files on GitHub could not be loaded:\n\n' + skipped.join('\n'));
+    location.hash = '#/';
+  } catch (e) { toast('Reset cancelled, nothing changed: ' + e.message, 6000); }
   route();
 }
 
@@ -463,7 +512,10 @@ function viewSettings() {
     <label class="f" for="b">Branch</label><input id="b" value="${esc(c.branch || 'main')}" autocapitalize="off">
     <label class="f" for="p">Base folder (holds songs/ and sets/)</label><input id="p" value="${esc(c.base || 'odie')}" autocapitalize="off">
     <label class="f" for="x">Fine-grained token</label><input id="x" type="password" value="${esc(c.token)}" autocomplete="off">
-    <div class="row"><button class="pri grow" id="ok">Save settings</button></div></details></div>`;
+    <div class="row"><button class="pri grow" id="ok">Save settings</button></div></details>
+    <details class="gh"><summary>Repair</summary>
+    <p class="empty" style="text-align:left;padding:0 0 8px">Deletes every song and set on this device and downloads a fresh copy from GitHub. Changes that were never uploaded are lost. Settings and colors are kept.</p>
+    <div class="row"><button class="danger grow" id="nuke">Reset from GitHub</button></div></details></div>`;
   const saveColors = () => {
     const o = {};
     document.querySelectorAll('.crow').forEach(r => { const k = r.querySelector('.ck').value.trim().toUpperCase(); if (k) o[k] = r.querySelector('.cc').value; });
@@ -473,6 +525,7 @@ function viewSettings() {
   $('#cl').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { b.closest('.crow').remove(); saveColors(); } });
   $('#cadd').onclick = () => { $('#crows').insertAdjacentHTML('beforeend', colorRow('', '#888888')); $('#crows').lastElementChild.querySelector('.ck').focus(); };
   $('#crst').onclick = () => { localStorage.removeItem('odie.colors'); $('#crows').innerHTML = Object.entries(DEF_COLORS).map(([k, v]) => colorRow(k, v)).join(''); };
+  $('#nuke').onclick = resetFromGitHub;
   $('#ok').onclick = () => {
     localStorage.setItem('odie.cfg', JSON.stringify({
       owner: $('#o').value.trim(), repo: $('#r').value.trim(), branch: $('#b').value.trim() || 'main',
